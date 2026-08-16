@@ -1,0 +1,776 @@
+-- ============================================================
+-- CREDIT PORTFOLIO RISK ANALYSIS PROJECT
+-- MySQL 8.0+
+-- 5,000 Borrowers
+-- 10,000 Loans
+-- 120,000 Payment Records
+-- ============================================================
+
+
+-- ============================================================
+-- 1. CREATE DATABASE
+-- ============================================================
+
+DROP DATABASE IF EXISTS finance_db;
+
+CREATE DATABASE finance_db;
+
+USE finance_db;
+
+
+-- MySQL normally limits recursive CTEs to 1,000 rows.
+-- We need more than 5,000 borrowers and 10,000 loans.
+
+SET SESSION cte_max_recursion_depth = 11000;
+
+
+-- ============================================================
+-- 2. CREATE 4 IMAGINARY TABLES
+-- ============================================================
+
+
+-- Borrowers Table
+
+CREATE TABLE borrowers (
+    borrower_id INTEGER PRIMARY KEY,
+    company_name TEXT,
+    industry TEXT,
+    revenue DECIMAL(15,2),
+    debt DECIMAL(15,2),
+    country TEXT
+);
+
+
+-- Loans Table
+
+CREATE TABLE loans (
+    loan_id INTEGER PRIMARY KEY,
+    borrower_id INTEGER,
+    loan_amount DECIMAL(15,2),
+    interest_rate DECIMAL(5,4),
+    rating TEXT,
+    maturity_year INTEGER,
+    FOREIGN KEY (borrower_id) REFERENCES borrowers(borrower_id)
+);
+
+
+-- Rating Table
+
+CREATE TABLE ratings (
+    rating TEXT PRIMARY KEY,
+    default_probability DECIMAL(8,6)
+);
+
+
+-- Payments Table
+
+CREATE TABLE payments (
+    payment_id INTEGER PRIMARY KEY,
+    loan_id INTEGER,
+    payment_date DATE,
+    interest_paid DECIMAL(15,2),
+    principal_paid DECIMAL(15,2),
+    FOREIGN KEY (loan_id) REFERENCES loans(loan_id)
+);
+
+
+-- ============================================================
+-- 3. INSERT CREDIT RATINGS
+-- ============================================================
+
+INSERT INTO ratings (rating, default_probability)
+VALUES
+('AAA', 0.001),
+('AA',  0.003),
+('A',   0.006),
+('BBB', 0.015),
+('BB',  0.040),
+('B',   0.080),
+('CCC', 0.150);
+
+
+-- ============================================================
+-- 4. GENERATE 5,000 BORROWERS
+-- ============================================================
+
+INSERT INTO borrowers
+    (borrower_id, company_name, industry, revenue, debt, country)
+
+WITH RECURSIVE borrower_numbers AS (
+
+    SELECT 1 AS borrower_id
+
+    UNION ALL
+
+    SELECT borrower_id + 1
+    FROM borrower_numbers
+    WHERE borrower_id < 5000
+
+)
+
+SELECT
+    borrower_id,
+
+    CONCAT('Company_', LPAD(borrower_id, 5, '0')) AS company_name,
+
+    CASE
+        WHEN borrower_id % 10 = 1 THEN 'Technology'
+        WHEN borrower_id % 10 = 2 THEN 'Healthcare'
+        WHEN borrower_id % 10 = 3 THEN 'Energy'
+        WHEN borrower_id % 10 = 4 THEN 'Financial Services'
+        WHEN borrower_id % 10 = 5 THEN 'Manufacturing'
+        WHEN borrower_id % 10 = 6 THEN 'Consumer Goods'
+        WHEN borrower_id % 10 = 7 THEN 'Real Estate'
+        WHEN borrower_id % 10 = 8 THEN 'Telecommunications'
+        WHEN borrower_id % 10 = 9 THEN 'Transportation'
+        ELSE 'Utilities'
+    END AS industry,
+
+    -- Revenue between approximately $50M and $5B
+
+    ROUND(
+        50000000 +
+        (borrower_id * 973421 % 4950000000),
+        2
+    ) AS revenue,
+
+    -- Debt based on revenue and leverage
+    -- Creates different levels of financial risk
+
+    ROUND(
+        (
+            50000000 +
+            (borrower_id * 973421 % 4950000000)
+        )
+        *
+        (
+            0.5 +
+            (borrower_id % 76) / 10
+        ),
+        2
+    ) AS debt,
+
+    CASE
+        WHEN borrower_id % 8 = 1 THEN 'USA'
+        WHEN borrower_id % 8 = 2 THEN 'Canada'
+        WHEN borrower_id % 8 = 3 THEN 'United Kingdom'
+        WHEN borrower_id % 8 = 4 THEN 'Germany'
+        WHEN borrower_id % 8 = 5 THEN 'Japan'
+        WHEN borrower_id % 8 = 6 THEN 'Australia'
+        WHEN borrower_id % 8 = 7 THEN 'Singapore'
+        ELSE 'South Korea'
+    END AS country
+
+FROM borrower_numbers;
+
+
+-- ============================================================
+-- CHECK BORROWERS
+-- ============================================================
+
+SELECT COUNT(*) AS total_borrowers
+FROM borrowers;
+
+SELECT *
+FROM borrowers
+LIMIT 10;
+
+
+-- ============================================================
+-- 5. GENERATE 10,000 LOANS
+-- ============================================================
+-- Each borrower receives approximately 2 loans.
+
+
+INSERT INTO loans
+    (loan_id, borrower_id, loan_amount, interest_rate, rating, maturity_year)
+
+WITH RECURSIVE loan_numbers AS (
+
+    SELECT 1 AS loan_id
+
+    UNION ALL
+
+    SELECT loan_id + 1
+    FROM loan_numbers
+    WHERE loan_id < 10000
+
+)
+
+SELECT
+
+    loan_numbers.loan_id,
+
+    ((loan_numbers.loan_id - 1) % 5000) + 1 AS borrower_id,
+
+    -- Loan size is related to company revenue
+
+    ROUND(
+        borrowers.revenue *
+        (
+            0.05 +
+            ((loan_numbers.loan_id * 17) % 16) / 100
+        ),
+        2
+    ) AS loan_amount,
+
+
+    -- Interest rate based on credit rating
+
+    CASE
+
+        WHEN borrowers.debt / borrowers.revenue <= 1.5
+            THEN 0.045
+
+        WHEN borrowers.debt / borrowers.revenue <= 2.5
+            THEN 0.055
+
+        WHEN borrowers.debt / borrowers.revenue <= 3.5
+            THEN 0.065
+
+        WHEN borrowers.debt / borrowers.revenue <= 4.5
+            THEN 0.075
+
+        WHEN borrowers.debt / borrowers.revenue <= 5.5
+            THEN 0.085
+
+        WHEN borrowers.debt / borrowers.revenue <= 6.5
+            THEN 0.100
+
+        ELSE 0.120
+
+    END AS interest_rate,
+
+
+    -- Credit rating based on leverage
+
+    CASE
+
+        WHEN borrowers.debt / borrowers.revenue <= 1.5
+            THEN 'AAA'
+
+        WHEN borrowers.debt / borrowers.revenue <= 2.5
+            THEN 'AA'
+
+        WHEN borrowers.debt / borrowers.revenue <= 3.5
+            THEN 'A'
+
+        WHEN borrowers.debt / borrowers.revenue <= 4.5
+            THEN 'BBB'
+
+        WHEN borrowers.debt / borrowers.revenue <= 5.5
+            THEN 'BB'
+
+        WHEN borrowers.debt / borrowers.revenue <= 6.5
+            THEN 'B'
+
+        ELSE 'CCC'
+
+    END AS rating,
+
+
+    -- Loan maturity between 2026 and 2035
+
+    2026 + (loan_numbers.loan_id % 10) AS maturity_year
+
+
+FROM loan_numbers
+
+JOIN borrowers
+
+ON borrowers.borrower_id =
+   ((loan_numbers.loan_id - 1) % 5000) + 1;
+
+
+-- ============================================================
+-- CHECK LOANS
+-- ============================================================
+
+SELECT COUNT(*) AS total_loans
+FROM loans;
+
+SELECT *
+FROM loans
+LIMIT 10;
+
+
+-- ============================================================
+-- 6. GENERATE 120,000 PAYMENT RECORDS
+-- ============================================================
+-- 10,000 loans x 12 months = 120,000 payments
+
+
+INSERT INTO payments
+    (payment_id, loan_id, payment_date, interest_paid, principal_paid)
+
+WITH RECURSIVE payment_months AS (
+
+    SELECT 1 AS month_number
+
+    UNION ALL
+
+    SELECT month_number + 1
+
+    FROM payment_months
+
+    WHERE month_number < 12
+
+)
+
+SELECT
+
+    ((loans.loan_id - 1) * 12)
+    + payment_months.month_number AS payment_id,
+
+    loans.loan_id,
+
+    DATE_ADD(
+        '2026-01-01',
+        INTERVAL (payment_months.month_number - 1) MONTH
+    ) AS payment_date,
+
+
+    -- Monthly interest payment
+
+    ROUND(
+        loans.loan_amount *
+        loans.interest_rate / 12,
+        2
+    ) AS interest_paid,
+
+
+    -- Simplified monthly principal payment
+
+    ROUND(
+        loans.loan_amount / 120,
+        2
+    ) AS principal_paid
+
+
+FROM loans
+
+CROSS JOIN payment_months;
+
+
+-- ============================================================
+-- CHECK PAYMENTS
+-- ============================================================
+
+SELECT COUNT(*) AS total_payments
+FROM payments;
+
+SELECT *
+FROM payments
+LIMIT 10;
+
+
+-- ============================================================
+-- 7. BANK CREDIT PORTFOLIO ANALYSIS
+-- ============================================================
+
+
+-- ============================================================
+-- TOTAL PORTFOLIO SIZE
+-- ============================================================
+
+SELECT
+    SUM(loan_amount) AS total_portfolio
+FROM loans;
+
+
+-- ============================================================
+-- TOTAL NUMBER OF BORROWERS
+-- ============================================================
+
+SELECT
+    COUNT(*) AS total_borrowers
+FROM borrowers;
+
+
+-- ============================================================
+-- TOTAL NUMBER OF LOANS
+-- ============================================================
+
+SELECT
+    COUNT(*) AS total_loans
+FROM loans;
+
+
+-- ============================================================
+-- INDUSTRY EXPOSURE
+-- ============================================================
+
+SELECT
+    borrowers.industry,
+    SUM(loans.loan_amount) AS exposure
+FROM loans
+JOIN borrowers
+ON loans.borrower_id = borrowers.borrower_id
+GROUP BY borrowers.industry
+ORDER BY exposure DESC;
+
+
+-- ============================================================
+-- INDUSTRY CONCENTRATION %
+-- ============================================================
+
+SELECT
+    borrowers.industry,
+
+    SUM(loans.loan_amount) AS exposure,
+
+    SUM(loans.loan_amount)
+    /
+    (
+        SELECT SUM(loan_amount)
+        FROM loans
+    ) AS portfolio_percentage
+
+FROM loans
+
+JOIN borrowers
+ON loans.borrower_id = borrowers.borrower_id
+
+GROUP BY borrowers.industry
+
+ORDER BY portfolio_percentage DESC;
+
+
+-- ============================================================
+-- AVERAGE INTEREST RATE BY RATING
+-- ============================================================
+
+SELECT
+    rating,
+    AVG(interest_rate) AS average_interest_rate
+FROM loans
+GROUP BY rating
+ORDER BY average_interest_rate;
+
+
+-- ============================================================
+-- NUMBER OF LOANS BY RATING
+-- ============================================================
+
+SELECT
+    rating,
+    COUNT(*) AS number_of_loans,
+    SUM(loan_amount) AS total_exposure
+FROM loans
+GROUP BY rating
+ORDER BY total_exposure DESC;
+
+
+-- ============================================================
+-- LARGEST BORROWER EXPOSURE
+-- ============================================================
+
+SELECT
+    borrowers.company_name,
+    SUM(loans.loan_amount) AS total_exposure
+FROM loans
+JOIN borrowers
+ON loans.borrower_id = borrowers.borrower_id
+GROUP BY borrowers.company_name
+ORDER BY total_exposure DESC
+LIMIT 10;
+
+
+-- ============================================================
+-- EXPECTED PORTFOLIO LOSS
+-- Expected Loss = Exposure x Default Probability
+-- ============================================================
+
+SELECT
+    SUM(
+        loans.loan_amount *
+        ratings.default_probability
+    ) AS expected_loss
+
+FROM loans
+
+JOIN ratings
+ON loans.rating = ratings.rating;
+
+
+-- ============================================================
+-- EXPECTED LOSS BY RATING
+-- ============================================================
+
+SELECT
+    loans.rating,
+
+    SUM(loans.loan_amount) AS exposure,
+
+    ratings.default_probability,
+
+    SUM(
+        loans.loan_amount *
+        ratings.default_probability
+    ) AS expected_loss
+
+FROM loans
+
+JOIN ratings
+ON loans.rating = ratings.rating
+
+GROUP BY
+    loans.rating,
+    ratings.default_probability
+
+ORDER BY expected_loss DESC;
+
+
+-- ============================================================
+-- MATURITY RISK
+-- ============================================================
+
+SELECT
+    maturity_year,
+    COUNT(*) AS number_of_loans,
+    SUM(loan_amount) AS exposure
+FROM loans
+GROUP BY maturity_year
+ORDER BY maturity_year;
+
+
+-- ============================================================
+-- BORROWER LEVERAGE ANALYSIS
+-- Debt / Revenue
+-- ============================================================
+
+SELECT
+    company_name,
+    revenue,
+    debt,
+
+    debt / revenue AS leverage
+
+FROM borrowers
+
+ORDER BY leverage DESC
+LIMIT 20;
+
+
+-- ============================================================
+-- LEVERAGE BUCKETS
+-- ============================================================
+
+SELECT
+
+    CASE
+
+        WHEN debt / revenue < 2
+            THEN 'Low Leverage'
+
+        WHEN debt / revenue < 4
+            THEN 'Moderate Leverage'
+
+        WHEN debt / revenue < 6
+            THEN 'High Leverage'
+
+        ELSE 'Very High Leverage'
+
+    END AS leverage_category,
+
+    COUNT(*) AS number_of_borrowers
+
+FROM borrowers
+
+GROUP BY leverage_category
+
+ORDER BY number_of_borrowers DESC;
+
+
+-- ============================================================
+-- PORTFOLIO WEIGHTED AVERAGE INTEREST RATE
+-- ============================================================
+
+SELECT
+
+    SUM(
+        loan_amount * interest_rate
+    )
+    /
+    SUM(loan_amount)
+
+    AS weighted_avg_rate
+
+FROM loans;
+
+
+-- ============================================================
+-- HIGH-RISK LOAN SHARE
+-- B AND CCC
+-- ============================================================
+
+SELECT
+
+    SUM(
+        CASE
+            WHEN rating IN ('B','CCC')
+            THEN loan_amount
+            ELSE 0
+        END
+    )
+    /
+    SUM(loan_amount)
+
+    AS high_risk_share
+
+FROM loans;
+
+
+-- ============================================================
+-- INDUSTRY DEFAULT EXPOSURE
+-- ============================================================
+
+SELECT
+
+    borrowers.industry,
+
+    SUM(
+        loans.loan_amount *
+        ratings.default_probability
+    ) AS expected_loss
+
+FROM loans
+
+JOIN borrowers
+ON loans.borrower_id = borrowers.borrower_id
+
+JOIN ratings
+ON loans.rating = ratings.rating
+
+GROUP BY borrowers.industry
+
+ORDER BY expected_loss DESC;
+
+
+-- ============================================================
+-- INDUSTRY RISK SUMMARY
+-- ============================================================
+
+SELECT
+
+    borrowers.industry,
+
+    SUM(loans.loan_amount) AS total_exposure,
+
+    AVG(loans.interest_rate) AS average_interest_rate,
+
+    SUM(
+        loans.loan_amount *
+        ratings.default_probability
+    ) AS expected_loss
+
+FROM loans
+
+JOIN borrowers
+ON loans.borrower_id = borrowers.borrower_id
+
+JOIN ratings
+ON loans.rating = ratings.rating
+
+GROUP BY borrowers.industry
+
+ORDER BY expected_loss DESC;
+
+
+-- ============================================================
+-- TOP 20 HIGHEST-RISK BORROWERS
+-- ============================================================
+
+SELECT
+
+    borrowers.company_name,
+
+    borrowers.industry,
+
+    borrowers.revenue,
+
+    borrowers.debt,
+
+    borrowers.debt / borrowers.revenue
+        AS leverage,
+
+    SUM(loans.loan_amount)
+        AS total_exposure,
+
+    SUM(
+        loans.loan_amount *
+        ratings.default_probability
+    ) AS expected_loss
+
+FROM borrowers
+
+JOIN loans
+ON borrowers.borrower_id = loans.borrower_id
+
+JOIN ratings
+ON loans.rating = ratings.rating
+
+GROUP BY
+
+    borrowers.company_name,
+    borrowers.industry,
+    borrowers.revenue,
+    borrowers.debt
+
+ORDER BY expected_loss DESC
+
+LIMIT 20;
+
+
+-- ============================================================
+-- PAYMENT ANALYSIS
+-- ============================================================
+
+
+-- TOTAL INTEREST RECEIVED
+
+SELECT
+
+    SUM(interest_paid) AS total_interest_received
+
+FROM payments;
+
+
+-- TOTAL PRINCIPAL RECEIVED
+
+SELECT
+
+    SUM(principal_paid) AS total_principal_received
+
+FROM payments;
+
+
+-- TOTAL CASH RECEIVED
+
+SELECT
+
+    SUM(interest_paid + principal_paid)
+        AS total_cash_received
+
+FROM payments;
+
+
+-- MONTHLY CASH FLOW
+
+SELECT
+
+    payment_date,
+
+    SUM(interest_paid) AS interest_received,
+
+    SUM(principal_paid) AS principal_received,
+
+    SUM(
+        interest_paid + principal_paid
+    ) AS total_cash_received
+
+FROM payments
+
+GROUP BY payment_date
+
+ORDER BY payment_date;
